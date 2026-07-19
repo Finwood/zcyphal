@@ -294,19 +294,96 @@ call calibrate or set again if the rail may have changed.
 - Small addition to ADC or `soc_voltage` sample: print DT fallback, measured
   `adc_ref_internal`, demonstrate optional set.
 
-## 9. Files to touch (implementation)
+## 9. Documentation plan
+
+How this feature should be documented in upstream Zephyr. Prefer extending
+existing surfaces over inventing parallel guides. Binding HTML pages are
+**generated from YAML** (`:dtcompatible:` links); there is no separate hand-written
+`st,stm32-adc` RST page today.
+
+### 9.1 Common ADC API (required)
+
+| Artifact | Path / mechanism | What to add |
+|---|---|---|
+| Doxygen (primary) | `include/zephyr/drivers/adc.h` → group `adc_interface` | Full docs for `ref_internal_get` / `ref_internal_set`, updated `adc_ref_internal()`, new `adc_ref_internal_set()`. State: optional; NULL = legacy static; set rejects 0; does not change mux enums. |
+| Peripheral overview | `doc/hardware/peripherals/adc.rst` | Today this is almost only a doxygen include. Add a short **Overview** subsection: static vs dynamic internal reference; point to `adc_ref_internal()` / `adc_ref_internal_set()`; clarify channel DT `zephyr,vref-mv` is for **non-internal** refs. |
+| Emulator header | `include/zephyr/drivers/adc/adc_emul.h` | If emul implements the new API, document relationship to `adc_emul_ref_voltage_set()` (wrapper vs dual path). |
+| Release notes | `doc/releases/release-notes-<next>.rst` → **API Changes** | New APIs listed (Zephyr style: new APIs go here; behavioral notes may also need migration guide). |
+| Migration guide | `doc/releases/migration-guide-<next>.rst` | Only if default driver behavior changes observed mV (e.g. STM32 measure-on-init). Explain: more accurate scale; apps that assumed exact DT `vref-mv` may see small deltas; how to disable feature via Kconfig. |
+
+### 9.2 Samples (required for new API surface)
+
+Contributor expectations: new API needs an example usage.
+
+| Approach | Recommendation |
+|---|---|
+| **Extend existing** `samples/drivers/adc/adc_dt` | **Preferred minimum.** Already uses `adc_raw_to_millivolts_dt()`. Add optional printk of `adc_ref_internal(dev)` and, behind a sample Kconfig or `#ifdef`, a demo `adc_ref_internal_set()` + reconvert. Keeps one well-known entry point. |
+| **Extend** `samples/drivers/adc/adc_sequence` | Already resolves internal vref via `adc_ref_internal()` into a local array. Document that with a getter-enabled driver this becomes live; optionally refresh after set/calibrate. |
+| **New sample** `samples/drivers/adc/adc_ref_internal` (or similar) | Only if the demo needs multi-step narrative (measure → set → calibrate overwrite) that would clutter `adc_dt`. Register in `samples/drivers/adc/index.rst` via `zephyr:code-sample`. |
+| **Cross-link** `samples/sensor/soc_voltage` | Keep as the sensor-facing VREF+/VBAT demo. README note: rail voltage from `st,stm32-vref` should agree with `adc_ref_internal()` when the ADC driver seeds from VREFINT; apps should prefer ADC API for conversion helpers, sensor for explicit voltage channels. Do **not** make soc_voltage the primary ADC API sample. |
+
+Sample README requirements (American English, `:relevant-api: adc_interface`):
+
+- When getters are unsupported, sample still runs (set returns `-ENOTSUP`).
+- One overlay/board where dynamic ref is exercised (STM32 with `vref:` okay is fine as *an* example board, not the only story).
+
+### 9.3 Devicetree / bindings documentation
+
+| Binding | Change |
+|---|---|
+| Common channel binding `adc-controller.yaml` → `zephyr,vref-mv` | Optionally tighten description: still for non-internal refs; internal scale comes from `adc_ref_internal()`. |
+| `st,stm32-adc` → `vref-mv` | Expand description: board nominal / **fallback** when VREFINT calibration is disabled or has not produced a cache yet; not a substitute for runtime measurement when `CONFIG_ADC_STM32_VREFINT_CALIBRATE` is enabled. |
+| `st,stm32-vref` | Note that the ADC driver may consume the same node for cal/channel when calibrating internal ref; sensor remains independently usable. |
+| Kconfig help | `CONFIG_ADC_STM32_VREFINT_CALIBRATE` (and any sample Kconfig) with clear help text — appears in `menuconfig` and generated Kconfig docs. |
+
+No new hand-written STM32 “hardware guide” RST is required unless maintainers want a short note under an existing STM32 doc; bindings + Kconfig + ADC overview cover the hardware-facing story.
+
+### 9.4 Driver-specific documentation (STM32 consumer)
+
+Keep vendor detail out of the common API page; put it next to the driver:
+
+- `drivers/adc/Kconfig.stm32` help for `ADC_STM32_VREFINT_CALIBRATE`
+- Binding text above
+- Optional brief comment block at top of the VREFINT helpers in `adc_stm32.c` pointing at RM “Temperature sensor and internal reference voltage” chapters in general terms (no single RM number for all series)
+
+Document STM32 policy in Kconfig/binding prose:
+
+- Shared rail cache across ADC instances
+- Measure on VREFINT-owning ADC at init / `sequence.calibrate`
+- `adc_ref_internal_set()` on any instance updates the shared cache
+- Calibrate on owner overwrites a prior set
+
+### 9.5 Tests as executable docs
+
+- Emul/unit tests name the contracts (`get` prefers callback, `set` → `-ENOTSUP`, etc.).
+- Twister integration case README or test docstring: expected relationship between sensor VREF and `adc_ref_internal()` tolerance.
+
+### 9.6 Documentation checklist (implementation PRs)
+
+- [ ] Doxygen on all new/changed public symbols
+- [ ] `doc/hardware/peripherals/adc.rst` overview blurb
+- [ ] Release notes **API Changes** entry
+- [ ] Migration guide entry if STM32 default mV behavior changes
+- [ ] Binding YAML descriptions updated (`st,stm32-adc`, optionally `st,stm32-vref`, channel `zephyr,vref-mv`)
+- [ ] Kconfig help complete
+- [ ] Sample updated or added + `index.rst` / `zephyr:code-sample` metadata
+- [ ] `soc_voltage` README cross-link (short)
+- [ ] Build docs locally (`west build -b … -t html` or project doc build) and verify `:c:func:` / `:dtcompatible:` links
+
+## 10. Files to touch (implementation)
 
 | Area | Paths |
 |---|---|
 | Common API | `include/zephyr/drivers/adc.h` (+ syscall/header mirrors if required) |
 | STM32 driver | `drivers/adc/adc_stm32.c`, `drivers/adc/Kconfig.stm32` |
-| Docs | ADC API doxygen; STM32 ADC binding help text for `vref-mv` fallback role |
-| Tests | `tests/drivers/adc/…` and/or new STM32-focused case |
-| Sample | `samples/drivers/adc/…` or `samples/sensor/soc_voltage/…` |
+| Docs (common) | `doc/hardware/peripherals/adc.rst`; release notes + migration guide |
+| Docs (DT) | `dts/bindings/adc/st,stm32-adc.yaml`; `dts/bindings/sensor/st,stm32-vref.yaml`; optionally `adc-controller.yaml` |
+| Tests | `tests/drivers/adc/…` and/or new STM32-focused case; `adc_emul` if extended |
+| Sample | Prefer `samples/drivers/adc/adc_dt` (+ optional dedicated sample); cross-link `samples/sensor/soc_voltage` |
 
 Emulator may optionally implement get/set for host tests (`adc_emul`).
 
-## 10. Migration & compatibility
+## 11. Migration & compatibility
 
 - Default `ADC_STM32_VREFINT_CALIBRATE=y` when `st,stm32-vref` is enabled changes
   millivolt results vs blind 3300 DT assumption — **more accurate**, may shift
@@ -314,15 +391,16 @@ Emulator may optionally implement get/set for host tests (`adc_emul`).
 - Apps that already compensate with the sensor can drop double correction once
   they trust `adc_ref_internal()`.
 - `st,stm32-vref` sensor remains available for direct voltage reporting.
+- Document the behavior change in the migration guide (see §9.1).
 
-## 11. Future work (out of this slice)
+## 12. Future work (out of this slice)
 
 - Shared helper used by both `adc_stm32` and `stm32_vref` sensor.
 - Optional “sticky app set” bit so `calibrate` does not overwrite until cleared.
 - Per-device external references if a product has truly independent VREF+ pins.
 - Broader common-API adoption by other vendors with measurable internal refs.
 
-## 12. Open implementation notes
+## 13. Open implementation notes
 
 - Avoid deadlock: VREFINT measure during init/calibrate must not re-enter
   `adc_context` in a way that takes the same lock twice; use an internal

@@ -319,6 +319,50 @@ Some platforms already expose a voltage sensor for the rail.
 
 ---
 
+## Documentation plan
+
+Zephyr documents ADC mainly through **doxygen** (`adc_interface`), a thin
+peripheral page, **generated DT binding** pages, samples, and release/migration
+notes. There is no separate hand-written per-SoC ADC guide for STM32 today.
+
+### Required (common API PR)
+
+1. **Doxygen** in `include/zephyr/drivers/adc.h` for the new/changed symbols
+   (primary API reference; pulled into `doc/hardware/peripherals/adc.rst`).
+2. **Short overview** in `doc/hardware/peripherals/adc.rst`: static vs optional
+   dynamic internal reference; point apps at `adc_ref_internal()` /
+   `adc_ref_internal_set()`; remind that channel `zephyr,vref-mv` is for
+   non-internal references.
+3. **Release notes** → *API Changes*: list new APIs.
+4. **Sample usage** (contributor expectation for new API):
+   - Prefer extending `samples/drivers/adc/adc_dt` (already converts via
+     `adc_raw_to_millivolts_dt()`): print `adc_ref_internal()`, optionally demo
+     `adc_ref_internal_set()`.
+   - Add a dedicated `samples/drivers/adc/…` sample only if the story needs
+     more steps than `adc_dt` should carry.
+5. **Emulator docs** if `adc_emul` gains get/set (relate to existing
+   `adc_emul_ref_voltage_set()`).
+
+### Driver / hardware follow-on PRs (example: STM32)
+
+6. **Binding YAML descriptions** (become `:dtcompatible:` docs):
+   - `st,stm32-adc` `vref-mv`: clarify **fallback / nominal board** role when
+     runtime calibration is enabled.
+   - `st,stm32-vref`: note ADC may consume the same node for cal data.
+7. **Kconfig help** for `CONFIG_ADC_STM32_VREFINT_CALIBRATE` (shared-rail
+   cache, init/`calibrate`, setter policy).
+8. **Migration guide** entry if default measured VREF+ changes observed mV vs
+   blind DT `vref-mv`.
+9. **Cross-link** `samples/sensor/soc_voltage` README: sensor reading should
+   agree with `adc_ref_internal()`; conversion helpers should use the ADC API.
+
+### Not required
+
+- A new STM32-only hardware RST book chapter (bindings + Kconfig + ADC overview
+  are enough unless maintainers request more).
+
+---
+
 ## Suggested PR split (after RFC consensus)
 
 Per contributor expectations (small, reviewable PRs):
@@ -360,6 +404,13 @@ pushes compensation into every application. See RFC: <link>.
 - Emulator / unit coverage for get/set contracts
 - <driver / board tests as applicable>
 
+## Documentation
+
+- Doxygen + `doc/hardware/peripherals/adc.rst` overview
+- Release notes API Changes; migration guide if driver defaults change mV
+- Sample: extend `samples/drivers/adc/adc_dt` (or dedicated sample)
+- Driver PRs: binding/Kconfig text as needed
+
 ## RFC
 
 Link: https://github.com/zephyrproject-rtos/zephyr/issues/<RFC number>
@@ -380,5 +431,7 @@ Link: https://github.com/zephyrproject-rtos/zephyr/issues/<RFC number>
 - [ ] Discuss in Architecture / ADC maintainer channels if needed
 - [ ] Open draft PR linking the RFC; keep PR focused (API-first split)
 - [ ] DCO `Signed-off-by` on all commits; non-empty commit bodies
-- [ ] Docs + release-notes API Changes entry
+- [ ] Docs: doxygen, adc.rst overview, release-notes API Changes
+- [ ] Migration guide if a driver changes default observed mV
 - [ ] Tests + at least one implementing driver + sample usage
+- [ ] Binding/Kconfig docs in driver follow-on PRs
